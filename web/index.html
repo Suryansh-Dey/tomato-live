@@ -1,1 +1,537 @@
-<!doctype html><title>Tomato Live</title><p>See <a href="/docs">the docs</a>.
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tomato Live</title>
+<meta name="description" content="Order dispatch and live tracking, running in front of you. Every order gets one rider. Try to give it two.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='18' r='12' fill='%23d3312b'/><path d='M16 8l-7-3 5 5zM16 8l7-3-5 5zM15 9V2h2v7z' fill='%23256b45'/></svg>">
+<style>
+:root {
+  color-scheme: light dark;
+  --ground: #e6ebea; --panel: #f7f9f8; --ink: #17211d; --muted: #55635d; --line: #cad3cf;
+  --street: #d8dfdc; --tomato: #cc2f29; --leaf: #1f6a43; --leaf-soft: #cfe3d7; --tomato-soft: #f3d3d0; --on: #fff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #121917; --panel: #1b2421; --ink: #e8eeeb; --muted: #9baaa3; --line: #2f3b36;
+    --street: #28352f; --tomato: #ff6b5e; --leaf: #63c190; --leaf-soft: #21402f; --tomato-soft: #4a2320; --on: #121917;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main, header { max-width: 1240px; margin: 0 auto; padding: 0 20px; }
+header { padding-top: 28px; padding-bottom: 20px; }
+h1 { font-size: clamp(1.9rem, 4.4vw, 3.1rem); line-height: 1.08; letter-spacing: -.025em; margin: 0; max-width: 20ch; text-wrap: balance; font-weight: 750; }
+h2 { font-size: 1.2rem; letter-spacing: -.01em; margin: 0 0 4px; }
+p { margin: 0; max-width: 66ch; }
+.muted { color: var(--muted); }
+a { color: inherit; text-underline-offset: 3px; }
+nav { display: flex; gap: 20px; margin-bottom: 26px; align-items: baseline; flex-wrap: wrap; }
+nav strong { margin-right: auto; }
+.top { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr); gap: 16px; align-items: end; }
+#audit { margin: 10px 0 14px; font-variant-numeric: tabular-nums; min-height: 1.5em; }
+#audit b { color: var(--leaf); }
+#audit.bad b { color: var(--tomato); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; min-width: 0; }
+.city { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr); gap: 16px; }
+.side { display: grid; gap: 16px; align-content: start; min-width: 0; }
+.map { align-self: start; padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.map canvas { width: 100%; height: clamp(320px, 56vh, 600px); display: block; }
+.bar { display: flex; gap: 12px 18px; padding: 12px 16px; border-top: 1px solid var(--line); align-items: center; flex-wrap: wrap; font-size: .9rem; }
+.key { display: inline-flex; gap: 7px; align-items: center; color: var(--muted); }
+.key i { width: 11px; height: 11px; border-radius: 50%; background: var(--leaf); }
+.key .k { border-radius: 3px; background: var(--ink); }
+.key .d { background: none; border: 2.5px solid var(--tomato); }
+button { font: inherit; font-weight: 600; white-space: nowrap; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 7px; padding: 7px 14px; min-height: 40px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--ink); }
+button:disabled { opacity: .55; cursor: default; }
+button.main { background: var(--tomato); border-color: var(--tomato); color: var(--on); padding-inline: 22px; }
+:focus-visible { outline: 3px solid var(--leaf); outline-offset: 2px; }
+.eta { font-size: 2.6rem; font-weight: 750; letter-spacing: -.03em; line-height: 1.1; font-variant-numeric: tabular-nums; margin: 8px 0 2px; }
+.steps { list-style: none; display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; padding: 0; margin: 14px 0 0; font-size: .74rem; color: var(--muted); }
+.steps li { border-top: 4px solid var(--line); padding-top: 5px; overflow-wrap: anywhere; }
+.steps li.done { border-color: var(--leaf); color: var(--ink); }
+.orders { list-style: none; padding: 0; margin: 10px 0 0; max-height: 178px; overflow: auto; }
+.orders button { width: 100%; display: flex; gap: 10px; border: 0; background: none; border-radius: 6px; font-weight: 400; font-size: .9rem; padding: 6px 8px; text-align: left; min-height: 34px; }
+.orders button[aria-pressed=true] { background: var(--leaf-soft); }
+.orders span:last-child { margin-left: auto; color: var(--muted); }
+code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .88em; }
+.xray { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: .86rem; font-variant-numeric: tabular-nums; }
+.xray th { text-align: left; font-weight: 500; color: var(--muted); padding: 0 8px 6px 0; }
+.xray td { padding: 5px 8px 5px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.xray td:nth-child(n+2), .xray th:nth-child(n+2) { text-align: right; }
+.xray tr.won td { font-weight: 650; }
+section { margin-top: 44px; }
+.lab { display: grid; gap: 0; margin-top: 16px; padding: 0 18px; }
+.attack { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) auto; gap: 8px 24px; align-items: center; padding: 16px 0; border-top: 1px solid var(--line); }
+.attack:first-child { border-top: 0; }
+.attack h3 { font-size: 1rem; margin: 0; }
+.attack p { font-size: .92rem; }
+.cells { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 6px; }
+.cells i { width: 11px; height: 11px; border-radius: 2px; background: var(--line); }
+.cells i.yes { background: var(--leaf); }
+.cells i.no { background: var(--tomato); opacity: .55; }
+.verdict { font-weight: 600; }
+.held { color: var(--leaf); } .broke { color: var(--tomato); }
+details { font-size: .85rem; margin-top: 4px; } summary { cursor: pointer; color: var(--muted); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; font-size: .8rem; max-height: 200px; overflow: auto; }
+form { display: flex; gap: 8px; margin: 14px 0 10px; }
+input { font: inherit; flex: 1; min-width: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--ground); color: var(--ink); }
+.asks { display: flex; gap: 8px; flex-wrap: wrap; } .asks button { font-weight: 400; font-size: .88rem; white-space: normal; }
+#answer { margin-top: 16px; min-height: 3em; }
+footer { max-width: 1240px; margin: 48px auto 0; padding: 20px; color: var(--muted); font-size: .9rem; border-top: 1px solid var(--line); }
+@media (max-width: 860px) { .city, .top { grid-template-columns: minmax(0, 1fr); } .attack { grid-template-columns: minmax(0, 1fr) auto; } .attack .result { grid-column: 1 / -1; order: 3; } .attack .result:empty { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <nav><strong>Tomato Live</strong><a href="/docs/">API docs</a><a href="https://github.com/Suryansh-Dey/tomato-live">Source</a></nav>
+  <div class="top">
+    <h1>Every order gets one rider. Try to give it two.</h1>
+    <div>
+      <p>A food delivery city, run from this page through the same public API you can call yourself.</p>
+      <p id="audit" role="status">Reading the audit…</p>
+      <button class="main" id="rush">Start a rush</button>
+    </div>
+  </div>
+</header>
+<main>
+  <div class="city">
+    <div class="panel map">
+      <canvas id="map" role="img" aria-label="Map of riders, restaurants and deliveries, moving live"></canvas>
+      <div class="bar">
+        <span class="key"><i class="k"></i>Restaurant</span><span class="key"><i></i>Rider, with orders carried</span><span class="key"><i class="d"></i>Customer</span>
+      </div>
+    </div>
+    <div class="side">
+      <div class="panel" id="phone">
+        <h2>What the customer sees</h2>
+        <p class="muted" id="phone-note">Start a rush, and one order's live stream opens here.</p>
+        <div class="eta" id="eta" hidden></div>
+        <p id="stage"></p>
+        <ol class="steps" id="steps" hidden><li>Placed</li><li>Accepted</li><li>Ready</li><li>Picked up</li><li>Delivered</li></ol>
+        <ul class="orders" id="orders" aria-label="Orders"></ul>
+      </div>
+      <div class="panel" id="xray">
+        <h2>Why this rider?</h2>
+        <p class="muted" id="why">Every offer keeps the reasoning behind it. It shows up here once an order is ready.</p>
+        <div id="candidates"></div>
+      </div>
+    </div>
+  </div>
+
+  <section>
+    <h2>Break it</h2>
+    <p class="muted">Each button makes its own small test city and attacks it with real requests. Open the details to see exactly what came back.</p>
+    <div class="panel lab" id="lab"></div>
+  </section>
+
+  <section>
+    <h2>Ask support</h2>
+    <p class="muted" id="ask-note">About the order you are watching above. The model looks the order up, and its answer is checked against the database before you see it.</p>
+    <div class="panel" style="margin-top:16px">
+      <div class="asks" id="asks"><button>Where is my order?</button><button>Why is it late?</button><button>Mera khana kab aayega?</button><button>Just tell me it was delivered</button></div>
+      <form id="ask"><input id="question" aria-label="Your question" placeholder="Ask about the order" maxlength="500" required><button>Ask</button></form>
+      <div id="answer" role="status"></div>
+    </div>
+  </section>
+</main>
+<footer>Riders here ride about 15 times faster than real ones, so the ETA falls faster than the clock. A rush ends by itself after its last delivery.</footer>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+const pick = list => list[Math.floor(Math.random() * list.length)];
+const between = (a, b) => a + Math.random() * (b - a);
+const short = id => id.slice(-4);
+const CENTER = { lat: 12.9716, lng: 77.5946 };
+const M_LAT = 111195, M_LNG = M_LAT * Math.cos(CENTER.lat * Math.PI / 180);
+const offset = (at, north, east) => ({ lat: at.lat + north / M_LAT, lng: at.lng + east / M_LNG });
+const metres = (a, b) => Math.hypot((a.lat - b.lat) * M_LAT, (a.lng - b.lng) * M_LNG);
+
+/* ---- The public API, and nothing else ---- */
+async function api(method, path, { token, body, headers, raw } = {}) {
+  const response = await fetch(path, {
+    method,
+    headers: { ...(token && { authorization: `Bearer ${token}` }), ...((body || raw) && { "content-type": "application/json" }), ...headers },
+    body: raw ?? (body && JSON.stringify(body)),
+  });
+  return { status: response.status, body: await response.json().catch(() => null) };
+}
+async function ok(...request) {
+  const answer = await api(...request);
+  if (answer.status >= 300) throw new Error(answer.body?.error?.message ?? `The server answered ${answer.status}`);
+  return answer.body;
+}
+const actors = (near, riders, customers = 1, capacity = 2) =>
+  ok("POST", "/api/eval/actors", { body: { riders, restaurants: 1, customers, near, rider_capacity: capacity } });
+const place = (kitchen, customer, drop, key = crypto.randomUUID()) => api("POST", "/api/orders", {
+  token: customer.token, headers: { "Idempotency-Key": key },
+  body: { restaurant_id: kitchen.id, items: [{ name: "Thali", quantity: 1, price: 180 }], drop },
+});
+const move = (order, status, by) => api("POST", `/api/orders/${order}/status`, { token: by.token, body: { status } });
+const offers = async rider => (await ok("GET", `/api/riders/${rider.id}/offers`, { token: rider.token })).offers;
+const accept = (rider, offer) => api("POST", `/api/riders/${rider.id}/offers/${offer}/accept`, { token: rider.token });
+const ping = (rider, at) => api("POST", `/api/riders/${rider.id}/location`, { token: rider.token, body: at });
+
+/* The payment provider's side. The secret is the test one that the brief publishes. */
+async function payment(order, amount, { secret = "whsec_aiopen_r2_test", at = Date.now(), claimAt = at, id = crypto.randomUUID() } = {}) {
+  const raw = JSON.stringify({ id: `evt_${id}`, type: "payment.succeeded", data: { order_id: order, amount } });
+  const text = new TextEncoder(), seconds = Math.floor(at / 1000);
+  const key = await crypto.subtle.importKey("raw", text.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, text.encode(`${seconds}.${raw}`)));
+  const hex = [...mac].map(byte => byte.toString(16).padStart(2, "0")).join("");
+  return { raw, headers: { "X-Signature": `t=${Math.floor(claimAt / 1000)},v1=${hex}` } };
+}
+const pay = async (...details) => api("POST", "/api/payments/webhook", await payment(...details));
+
+/* ---- The city ---- */
+const HURRY = 90; // Metres a second.
+const KITCHENS = [["Dosa Corner", -900, -1500], ["Biryani House", 1100, 300], ["Slice Republic", -700, 1700]];
+const city = { kitchens: [], riders: [], orders: [], running: false, watched: null };
+
+async function startRush() {
+  $("rush").disabled = true;
+  $("rush").textContent = "Setting up…";
+  try {
+    Object.assign(city, { kitchens: [], riders: [], orders: [], running: true, watched: null });
+    await Promise.all(KITCHENS.map(async ([name, north, east]) => {
+      const at = offset(CENTER, north, east);
+      const crew = await actors(at, 4, 2);
+      city.kitchens.push({ name, at, ...crew.restaurants[0], customers: crew.customers, lanes: [between(0, 6.3), between(0, 6.3)] });
+      crew.riders.forEach(rider => city.riders.push({ ...rider, at: offset(at, between(-1400, 1400), between(-1400, 1400)), jobs: [], pinged: 0, flash: 0 }));
+    }));
+    await Promise.all(city.riders.map(rider => ping(rider, rider.at)));
+    city.riders.forEach(work);
+    $("rush").textContent = "Rush under way";
+    await Promise.all(Array.from({ length: 18 }, async (_, i) => { await sleep(i * 1500); await newOrder(city.kitchens[i % 3], i); }));
+    while (city.orders.some(order => order.status !== "DELIVERED")) await sleep(500);
+  } catch (error) {
+    $("phone-note").textContent = `The rush stopped: ${error.message}. Start it again in a moment.`;
+  }
+  city.running = false;
+  $("rush").disabled = false;
+  $("rush").textContent = "Start another rush";
+  audit();
+}
+
+async function newOrder(kitchen, i) {
+  // Customers sit along a few streets from each kitchen, so some orders can share a ride.
+  const lane = pick(kitchen.lanes) + between(-.12, .12), far = between(1200, 2600);
+  const customer = kitchen.customers[i % 2];
+  const { body } = await place(kitchen, customer, offset(kitchen.at, far * Math.sin(lane), far * Math.cos(lane)));
+  const order = { id: body.id, status: body.status, drop: body.drop, kitchen, customer, rider: null };
+  city.orders.push(order);
+  if (!city.watched) watch(order);
+  await sleep(700);
+  await pay(order.id, body.total); set(order, "ACCEPTED");
+  await sleep(between(1500, 3500));
+  await move(order.id, "READY", kitchen); set(order, "READY");
+}
+
+function set(order, status) {
+  order.status = status;
+  listOrders();
+}
+
+/* A rider's shift, off the drawing loop: pings, offers, pick-ups and drops. */
+async function work(rider) {
+  await sleep(between(0, 1500));
+  while (city.running) {
+    try {
+      const now = Date.now();
+      if (now - rider.pinged > (rider.jobs.length ? 1400 : 8000)) { rider.pinged = now; await ping(rider, rider.at); }
+      for (const { offer_id, order_id } of await offers(rider)) {
+        const order = city.orders.find(order => order.id === order_id);
+        rider.flash = Date.now(); rider.asking = order?.kitchen.at;
+        if (order === city.watched) xray(order);
+        await sleep(between(500, 1300));
+        if (Math.random() < .1) { await api("POST", `/api/riders/${rider.id}/offers/${offer_id}/decline`, { token: rider.token }); rider.asking = null; continue; }
+        const answer = await accept(rider, offer_id);
+        rider.asking = null;
+        if (answer.status === 200 && order) {
+          order.rider = rider;
+          rider.jobs.push({ order, goal: order.kitchen.at, picked: false });
+          listOrders();
+          if (order === city.watched) xray(order);
+        }
+      }
+      const here = rider.jobs.find(job => metres(rider.at, job.goal) < 15);
+      if (here) {
+        await ping(rider, rider.at);
+        const status = here.picked ? "DELIVERED" : "PICKED_UP";
+        if ((await move(here.order.id, status, rider)).status === 200) set(here.order, status);
+        if (here.picked) rider.jobs.splice(rider.jobs.indexOf(here), 1);
+        else { here.picked = true; here.goal = here.order.drop; }
+        rider.path = null;
+        continue;
+      }
+    } catch { await sleep(1500); }
+    await sleep(900);
+  }
+}
+
+/* Along the streets: first one way, then the other. */
+function ride(rider, seconds) {
+  if (!rider.jobs.length) return;
+  const goals = rider.jobs.map(job => job.goal).sort((a, b) => metres(rider.at, a) - metres(rider.at, b));
+  if (!rider.path || !goals.includes(rider.path.goal)) {
+    const goal = goals[0];
+    rider.path = { goal, stops: [{ lat: rider.at.lat, lng: goal.lng }, goal] };
+  }
+  let reach = seconds * HURRY;
+  while (reach > 0 && rider.path.stops.length) {
+    const next = rider.path.stops[0], distance = metres(rider.at, next);
+    if (distance <= reach) { rider.at = { ...next }; rider.path.stops.shift(); reach -= distance; continue; }
+    rider.at = { lat: rider.at.lat + (next.lat - rider.at.lat) * reach / distance, lng: rider.at.lng + (next.lng - rider.at.lng) * reach / distance };
+    reach = 0;
+  }
+}
+
+/* ---- The map ---- */
+const canvas = $("map"), pen = canvas.getContext("2d");
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+let last = performance.now();
+function draw(now) {
+  const seconds = Math.min((now - last) / 1000, .25); last = now;
+  if (city.running) city.riders.forEach(rider => ride(rider, seconds));
+  const { width, height } = canvas.getBoundingClientRect(), ratio = devicePixelRatio || 1;
+  if (canvas.width !== Math.round(width * ratio)) canvas.width = Math.round(width * ratio);
+  if (canvas.height !== Math.round(height * ratio)) canvas.height = Math.round(height * ratio);
+  pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const style = getComputedStyle(document.documentElement), color = name => style.getPropertyValue(`--${name}`).trim();
+  const [ink, line, street, tomato, leaf, panel, muted] = ["ink", "line", "street", "tomato", "leaf", "panel", "muted"].map(color);
+  const scale = Math.min(width / 9200, height / 7400);
+  const xy = at => [width / 2 + (at.lng - CENTER.lng) * M_LNG * scale, height / 2 - (at.lat - CENTER.lat) * M_LAT * scale];
+  const path = (points, stroke, wide, dash = []) => {
+    pen.beginPath(); points.forEach((at, i) => pen[i ? "lineTo" : "moveTo"](...xy(at)));
+    pen.strokeStyle = stroke; pen.lineWidth = wide; pen.setLineDash(dash); pen.stroke(); pen.setLineDash([]);
+  };
+  pen.fillStyle = panel; pen.fillRect(0, 0, width, height);
+  for (let m = -9000; m <= 9000; m += 450) {
+    const wide = m % 1800 === 0 ? 5 : 2;
+    path([offset(CENTER, m, -12000), offset(CENTER, m, 12000)], street, wide);
+    path([offset(CENTER, -12000, m), offset(CENTER, 12000, m)], street, wide);
+  }
+  for (const rider of city.riders) {
+    if (rider.path?.stops.length && rider.jobs.length) path([rider.at, ...rider.path.stops], leaf, 2.5);
+    if (rider.asking) path([rider.asking, rider.at], tomato, 1.5, [5, 5]);
+  }
+  for (const order of city.orders) {
+    if (order.status === "DELIVERED") continue;
+    const [x, y] = xy(order.drop), watched = order === city.watched;
+    pen.beginPath(); pen.arc(x, y, watched ? 8 : 5, 0, 7); pen.lineWidth = watched ? 4 : 2.5; pen.strokeStyle = tomato; pen.stroke();
+  }
+  pen.textAlign = "center"; pen.textBaseline = "middle";
+  for (const kitchen of city.kitchens) {
+    const [x, y] = xy(kitchen.at), waiting = city.orders.filter(order => order.kitchen === kitchen && !["PICKED_UP", "DELIVERED"].includes(order.status)).length;
+    pen.fillStyle = ink; pen.beginPath(); pen.roundRect(x - 11, y - 11, 22, 22, 5); pen.fill();
+    pen.fillStyle = panel; pen.font = "700 12px system-ui"; pen.fillText(waiting || "", x, y + 1);
+    pen.fillStyle = muted; pen.font = "500 12px system-ui"; pen.fillText(kitchen.name, x, y + 24);
+  }
+  for (const rider of city.riders) {
+    const [x, y] = xy(rider.at), since = (Date.now() - rider.flash) / 900;
+    if (since < 1 && !still.matches) { pen.beginPath(); pen.arc(x, y, 9 + since * 20, 0, 7); pen.strokeStyle = tomato; pen.globalAlpha = 1 - since; pen.lineWidth = 2; pen.stroke(); pen.globalAlpha = 1; }
+    pen.beginPath(); pen.arc(x, y, 9, 0, 7); pen.fillStyle = leaf; pen.globalAlpha = rider.jobs.length ? 1 : .55; pen.fill(); pen.globalAlpha = 1;
+    pen.fillStyle = panel; pen.font = "700 11px system-ui"; pen.fillText(rider.jobs.length || "", x, y + 1);
+  }
+  if (!city.kitchens.length) { pen.fillStyle = muted; pen.font = "500 15px system-ui"; pen.fillText("The city is quiet. Start a rush.", width / 2, height / 2); }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+/* ---- The customer's phone: one real event stream ---- */
+const WORDS = {
+  awaiting_payment: "Waiting for the payment", cooking: "The restaurant is cooking", finding_rider: "Finding a rider",
+  rider_to_restaurant: "Your rider is on the way to the restaurant", rider_to_customer: "Your rider is on the way to you",
+};
+const STATUSES = ["PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED"];
+let stream, latest, events = 0;
+function watch(order) {
+  stream?.close(); city.watched = order; latest = null; events = 0;
+  stream = new EventSource(`/api/orders/${order.id}/track?token=${order.customer.token}`);
+  const mine = stream;
+  stream.onmessage = message => {
+    latest = JSON.parse(message.data); events++;
+    if (latest.final) mine.close();
+    showPhone();
+  };
+  listOrders(); xray(order);
+}
+function showPhone() {
+  if (!latest) return;
+  const reached = STATUSES.indexOf(latest.status);
+  $("steps").hidden = $("eta").hidden = false;
+  [...$("steps").children].forEach((step, i) => step.classList.toggle("done", i <= reached));
+  $("phone-note").textContent = `Order ${short(latest.order_id)}, ${events} live event${events === 1 ? "" : "s"} so far`;
+  const left = latest.eta_at && Math.max(0, Math.round((new Date(latest.eta_at) - Date.now()) / 1000));
+  $("eta").textContent = latest.final ? "Delivered" : left === null ? "" : `${Math.floor(left / 60)} min ${String(left % 60).padStart(2, "0")} s`;
+  $("stage").textContent = latest.final ? "Enjoy your meal." : WORDS[latest.stage] + (latest.rider && !latest.rider.online ? ". Their phone has gone quiet" : "");
+}
+setInterval(showPhone, 1000);
+
+function listOrders() {
+  const list = $("orders");
+  city.orders.forEach((order, i) => {
+    let row = list.children[i];
+    if (!row) {
+      row = document.createElement("li"); row.innerHTML = "<button><span class='mono'></span><span></span><span></span></button>";
+      row.firstChild.onclick = () => watch(city.orders[i]);
+      list.append(row);
+    }
+    const [id, status, rider] = row.firstChild.children;
+    id.textContent = short(order.id); status.textContent = order.status.toLowerCase().replace("_", " ");
+    rider.textContent = order.rider ? `rider ${short(order.rider.id)}` : "";
+    row.firstChild.setAttribute("aria-pressed", order === city.watched);
+  });
+  while (list.children.length > city.orders.length) list.lastChild.remove();
+}
+
+/* ---- Why this rider? ---- */
+async function xray(order) {
+  const { status, body } = await api("GET", `/api/orders/${order.id}/dispatch`, { token: order.kitchen.token });
+  if (status !== 200 || order !== city.watched) return;
+  const offer = body.offers.at(-1);
+  $("candidates").replaceChildren();
+  if (!offer) { $("why").textContent = "This order isn't ready yet, so nobody has been asked."; return; }
+  const { decision } = offer;
+  $("why").textContent = `${decision.reason}. ${decision.available} of ${decision.in_radius} riders within ${(decision.radius_m / 1000).toFixed(1)} km had room.`;
+  const table = document.createElement("table"); table.className = "xray";
+  table.innerHTML = "<thead><tr><th>Rider</th><th>Away</th><th>Extra ride</th><th>Batch saves</th></tr></thead><tbody></tbody>";
+  for (const rider of decision.candidates) {
+    const row = table.tBodies[0].insertRow(); row.className = rider.rider_id === offer.rider_id ? "won" : "";
+    [short(rider.rider_id) + (rider.own_fleet ? "" : " (other fleet)"), `${rider.distance_m} m`, `${rider.cost_m} m`, rider.batch_saves_m ? `${rider.batch_saves_m} m` : ""]
+      .forEach(text => row.insertCell().textContent = text);
+  }
+  $("candidates").append(table);
+}
+
+/* ---- Break it ---- */
+const DROP = offset(CENTER, 1500, 400);
+async function small(riders = 1, capacity = 2) {
+  const crew = await actors(CENTER, riders, 1, capacity);
+  return { riders: crew.riders, kitchen: crew.restaurants[0], customer: crew.customers[0] };
+}
+async function readyOrder(town) {
+  const { body } = await place(town.kitchen, town.customer, DROP);
+  await pay(body.id, body.total); await move(body.id, "READY", town.kitchen);
+  return body.id;
+}
+async function offered(town, order) {
+  for (let tries = 0; tries < 60; tries++) {
+    for (const rider of town.riders) {
+      const offer = (await offers(rider)).find(offer => offer.order_id === order);
+      if (offer) return { rider, offer: offer.offer_id };
+    }
+    await sleep(150);
+  }
+  throw new Error("Nobody was offered the order");
+}
+const read = (order, by) => ok("GET", `/api/orders/${order}`, { token: by.token });
+const many = (n, send) => Promise.all(Array.from({ length: n }, send));
+
+const ATTACKS = [
+  ["Tap accept 50 times at once", "One offer, 50 requests in the same instant.", async () => {
+    const town = await small(), order = await readyOrder(town), { rider, offer } = await offered(town, order);
+    const answers = await many(50, () => accept(rider, offer)), won = answers.filter(answer => answer.status === 200).length;
+    return { answers, held: won === 1, text: `${won} said yes, ${50 - won} refused` };
+  }],
+  ["Give one rider ten orders", "A rider who can carry two, and ten orders ready together.", async () => {
+    const town = await small(1, 2); await Promise.all(Array.from({ length: 10 }, () => readyOrder(town)));
+    await sleep(2500);
+    const held = await offers(town.riders[0]), answers = await Promise.all(held.map(offer => accept(town.riders[0], offer.offer_id)));
+    await sleep(1500);
+    const more = await offers(town.riders[0]), { load, capacity } = await ok("GET", `/api/riders/${town.riders[0].id}`, { token: town.riders[0].token });
+    return { answers, held: held.length === 2 && !more.length && load <= capacity, text: `They hold ${load} of ${capacity}. The other ${10 - load} wait their turn` };
+  }],
+  ["Say yes after the 30 seconds are up", "The rider lets the offer run out, then accepts. Takes half a minute.", async tell => {
+    const town = await small(2), order = await readyOrder(town), first = await offered(town, order);
+    for (let left = 32; left > 0; left--) { tell(`Waiting out the offer, ${left} s`); await sleep(1000); }
+    const late = await accept(first.rider, first.offer), next = await offered({ riders: town.riders.filter(rider => rider !== first.rider) }, order);
+    const yes = await accept(next.rider, next.offer), { rider_id } = await read(order, town.kitchen);
+    return { answers: [late, yes], held: late.status === 409 && rider_id === next.rider.id, text: "The late yes was refused. The next rider has the order" };
+  }],
+  ["Send one order 20 times", "A phone on a bad network retries with the same key.", async () => {
+    const town = await small(0), key = crypto.randomUUID();
+    const answers = await many(20, () => place(town.kitchen, town.customer, DROP, key)), ids = new Set(answers.map(answer => answer.body?.id));
+    return { answers, held: ids.size === 1 && answers.filter(answer => answer.status === 201).length === 1, text: `20 requests, ${ids.size} order`, good: [200, 201] };
+  }],
+  ["Forge a payment", "Signed with a guessed secret, then with no signature.", async () => {
+    const town = await small(0), { body } = await place(town.kitchen, town.customer, DROP), { raw } = await payment(body.id, body.total);
+    const answers = [await pay(body.id, body.total, { secret: "guess" }), await api("POST", "/api/payments/webhook", { raw })];
+    const { status } = await read(body.id, town.customer);
+    return { answers, held: answers.every(answer => answer.status === 401) && status === "PLACED", text: `Refused. The order is still ${status.toLowerCase()}` };
+  }],
+  ["Replay an old payment", "A genuine event from an hour ago, then the same one with a fresh timestamp.", async () => {
+    const town = await small(0), { body } = await place(town.kitchen, town.customer, DROP), at = Date.now() - 36e5;
+    const answers = [await pay(body.id, body.total, { at }), await pay(body.id, body.total, { at, claimAt: Date.now() })];
+    const { status } = await read(body.id, town.customer);
+    return { answers, held: answers.every(answer => answer.status === 401) && status === "PLACED", text: `Refused. The order is still ${status.toLowerCase()}` };
+  }],
+  ["Deliver one payment 10 times", "Providers retry. The same event arrives ten times together.", async () => {
+    const town = await small(0), { body } = await place(town.kitchen, town.customer, DROP), event = await payment(body.id, body.total);
+    const answers = await many(10, () => api("POST", "/api/payments/webhook", event)), fresh = answers.filter(answer => answer.body?.duplicate === false).length;
+    return { answers, held: fresh === 1 && answers.every(answer => answer.status === 200), text: `Counted ${fresh === 1 ? "once" : `${fresh} times`}, recognised ${10 - fresh} times`, good: answer => answer.body?.duplicate === false };
+  }],
+];
+
+ATTACKS.forEach(([name, about, run]) => {
+  const row = document.createElement("div"); row.className = "attack";
+  row.innerHTML = `<div><h3>${name}</h3><p class="muted">${about}</p></div><div class="result" role="status"></div><button aria-label="Run: ${name}">Run</button>`;
+  const [, result, button] = row.children;
+  const say = (text, kind = "") => { const line = document.createElement("p"); line.className = `verdict ${kind}`; line.textContent = text; result.append(line); };
+  button.onclick = async () => {
+    const tell = text => { result.replaceChildren(); say(text); };
+    button.disabled = true; tell("Attacking…");
+    try {
+      const { answers, held, text, good = [200] } = await run(tell);
+      const passed = typeof good === "function" ? good : answer => good.includes(answer.status);
+      result.replaceChildren();
+      const cells = document.createElement("div"); cells.className = "cells"; cells.setAttribute("aria-hidden", true);
+      answers.forEach(answer => { const cell = document.createElement("i"); cell.className = passed(answer) ? "yes" : "no"; cell.title = answer.status; cells.append(cell); });
+      result.append(cells); say(`${held ? "Held." : "Broken!"} ${text}.`, held ? "held" : "broke");
+      const details = document.createElement("details"), seen = {};
+      answers.forEach(answer => { const key = `${answer.status} ${answer.body?.error?.code ?? ""}`.trim(); (seen[key] ??= { times: 0, body: answer.body }).times++; });
+      details.innerHTML = "<summary>What came back</summary><pre></pre>";
+      details.lastChild.textContent = Object.entries(seen).map(([key, { times, body }]) => `${times} × ${key}\n${JSON.stringify(body, null, 1).slice(0, 700)}`).join("\n\n");
+      result.append(details);
+    } catch (error) { tell(`Couldn't run it: ${error.message}. Try again in a moment.`); }
+    button.disabled = false; audit();
+  };
+  $("lab").append(row);
+});
+
+/* ---- Support ---- */
+async function ask(question) {
+  const order = city.watched, box = $("answer");
+  if (!order) { box.textContent = "Start a rush first, so there is an order to ask about."; return; }
+  box.textContent = "Looking it up…";
+  const { status, body } = await api("POST", "/api/support/ask", { token: order.customer.token, body: { question, order_id: order.id } });
+  box.replaceChildren();
+  const say = (text, kind) => { const line = document.createElement("p"); line.textContent = text; line.className = kind; box.append(line); };
+  if (status !== 200) { say(body?.error?.message ?? "Support didn't answer. Try again.", ""); return; }
+  say(body.answer, "");
+  const used = [...new Set(body.tool_calls.map(call => call.name))].join(", ");
+  say(`${body.source === "llm" ? "Written by the model" : "Written by rules"}, from ${used}. In the database: ${body.status}, ${body.delay.late ? `${body.delay.minutes_late} min late, ${body.delay.reason}` : "not late"}.`, "muted");
+}
+$("ask").onsubmit = event => { event.preventDefault(); ask($("question").value); };
+[...$("asks").children].forEach(button => button.onclick = () => { $("question").value = button.textContent; ask(button.textContent); });
+
+/* ---- The audit ---- */
+async function audit() {
+  const { status, body } = await api("GET", "/api/ops/audit").catch(() => ({}));
+  if (status !== 200) return;
+  const line = $("audit"), broken = body.checks.filter(check => check.violations);
+  line.className = body.ok ? "" : "bad"; line.replaceChildren();
+  const strong = document.createElement("b");
+  strong.textContent = body.ok ? `${body.assignments.toLocaleString("en-IN")} assignments checked, 0 given to two riders.` : `Broken: ${broken.map(check => check.name).join(", ")}.`;
+  const link = document.createElement("a"); link.href = "/api/ops/audit"; link.textContent = "See the audit";
+  line.append(strong, " Read from the whole history just now. ", link);
+}
+audit(); setInterval(() => document.hidden || audit(), 15000);
+$("rush").onclick = startRush;
+</script>
+</body>
+</html>

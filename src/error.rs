@@ -117,7 +117,12 @@ impl From<sqlx::Error> for ApiError {
 
 impl From<redis::RedisError> for ApiError {
     fn from(error: redis::RedisError) -> Self {
-        Self::internal(error)
+        if !(error.is_io_error() || error.is_timeout() || error.is_connection_dropped()) {
+            return Self::internal(error);
+        }
+        tracing::error!(%error, "Redis is away");
+        let message = "Live positions are briefly unavailable. Orders are safe, try again in a moment";
+        Self { retry_after: Some(1), ..Self::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable", message) }
     }
 }
 

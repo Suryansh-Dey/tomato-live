@@ -53,9 +53,12 @@ impl AppState {
 
     pub async fn with_db(config: Config, db: PgPool) -> anyhow::Result<Self> {
         let client = redis::Client::open(config.redis_url.as_str()).context("reading REDIS_URL")?;
+        // Every caller waits while the connection is retried, and orders and payments can do without
+        // Redis. So give up fast: the next command tries again anyway.
         let settings = ConnectionManagerConfig::new()
-            .set_connection_timeout(Some(Duration::from_secs(5)))
-            .set_response_timeout(Some(Duration::from_secs(3)));
+            .set_number_of_retries(1)
+            .set_connection_timeout(Some(Duration::from_secs(1)))
+            .set_response_timeout(Some(Duration::from_secs(1)));
         let redis = ConnectionManager::new_with_config(client.clone(), settings)
             .await
             .context("connecting to Redis")?;

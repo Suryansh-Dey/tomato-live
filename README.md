@@ -75,7 +75,7 @@ Redis loses no order.
 
 ### What stops two riders getting one order?
 
-Four things, and any one of them would do:
+Four things. The first two are in the schema, so they hold even where the code is wrong:
 
 1. **The schema.** A rider has exactly `capacity` rows in `rider_slots`, and an offer or an
    assignment occupies one. `UNIQUE (order_id)` means an order sits in one slot at most, and there is
@@ -102,6 +102,13 @@ Its transaction rolls back and the row is free for the next worker at once. A qu
 next thing. So doing it twice is harmless, and forgetting an order is impossible: the row is written
 in the transaction that makes the order `READY`.
 
+### What if Redis goes down?
+
+Orders, payments and status changes carry on, because none of them needs it. Pings get a `503`, and
+dispatch waits, as nobody knows where the riders are. The queue is in Postgres, so when Redis is back
+the waiting orders go out, longest wait first. [A test](tests/it/dispatch.rs) cuts it off halfway
+through an order.
+
 ### How do location writes scale?
 
 A ping never touches Postgres. It is one Redis script: a GEO set for "who is near", a sorted set for
@@ -116,9 +123,10 @@ capacity, and doesn't make every server hear everything.
 
 Whoever adds the fewest metres to the fleet's riding. For an idle rider that is their distance to the
 kitchen, so the nearest wins. For someone already collecting there and going the same way it is below
-zero, as they ride there anyway: that is batching, with no special case for it. A batch may not delay
-a waiting customer by more than a set detour. Where riders are short, the search widens and longer
-batches are allowed, and riders aren't pulled out of a zone that is busier than the kitchen's.
+zero, as they ride there anyway: that is batching, with no special case for it. A batch that would
+delay a waiting customer by more than a set detour is priced so high that it only happens when nobody
+better is free. Where riders are short, the search widens and longer batches are allowed, and riders
+aren't pulled out of a zone that is busier than the kitchen's.
 
 `GET /api/orders/{id}/dispatch` shows the decision behind every offer, with the runners-up.
 

@@ -1,11 +1,15 @@
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use futures::future::join_all;
 use reqwest::Method;
 use serde_json::json;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use tomato_live::config::Config;
 
-use crate::app::{App, City, code, config, eventually};
+use crate::app::{App, City, KITCHEN, Wire, code, config, eventually};
 
 #[sqlx::test]
 async fn of_forty_simultaneous_accepts_on_two_servers_one_wins(_: PgPoolOptions, db: PgConnectOptions) {
@@ -258,4 +262,28 @@ async fn a_search_leaves_out_quiet_riders_before_any_sweep(_: PgPoolOptions, db:
     let found = async |quiet_after| state.locations.nearby(at, 1_000.0, quiet_after).await.unwrap().len();
     assert_eq!(found(Duration::from_secs(60)).await, 1);
     assert_eq!(found(Duration::from_millis(100)).await, 0);
+}
+
+#[sqlx::test]
+async fn an_order_made_while_redis_is_down_goes_out_when_it_is_back(_: PgPoolOptions, db: PgConnectOptions) {
+    let mut wire = Wire::new(&config().redis_url).await;
+    let app = App::with(db, 1, Config { redis_url: wire.url.clone(), ..config() }).await;
+    let city = app.city(1, 1, 1).await;
+    let rider = &city.riders[0];
+
+    wire.cut().await;
+    let started = Instant::now();
+    let order = app.ready(&city, 1_000.0).await;
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(5), "placed, paid and cooked without hanging, not in {took:?}");
+    let at = json!({ "lat": KITCHEN.0, "lng": KITCHEN.1 });
+    let path = format!("/api/riders/{}/location", rider.id);
+    let (status, answer) = app.call(Method::POST, &path, &rider.token, at).await;
+    assert_eq!((status, code(&answer)), (503, "unavailable"));
+    assert!(app.offers(rider).await.is_empty());
+
+    wire.mend().await;
+    let (rider, offer) = app.offered(&city, &order).await;
+    assert_eq!(app.accept(rider, &offer).await.0, 200);
+    app.assert_audit().await;
 }

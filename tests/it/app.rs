@@ -283,3 +283,44 @@ pub async fn eventually<T>(limit: Duration, mut attempt: impl AsyncFnMut() -> Op
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
+
+/// A way to Redis that can be cut and mended.
+pub struct Wire {
+    pub url: String,
+    redis: String,
+    at: std::net::SocketAddr,
+    carrying: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Wire {
+    pub async fn new(redis_url: &str) -> Self {
+        let redis = redis_url.trim_start_matches("redis://").trim_end_matches('/').to_owned();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let mut wire = Self { url: format!("redis://{at}"), redis, at, carrying: None };
+        wire.carry(listener);
+        wire
+    }
+
+    fn carry(&mut self, listener: tokio::net::TcpListener) {
+        let redis = self.redis.clone();
+        self.carrying = Some(tokio::spawn(async move {
+            // Dropped with this task, which closes every connection.
+            let mut open = tokio::task::JoinSet::new();
+            while let Ok((mut near, _)) = listener.accept().await {
+                let mut far = tokio::net::TcpStream::connect(&redis).await.unwrap();
+                open.spawn(async move { tokio::io::copy_bidirectional(&mut near, &mut far).await });
+            }
+        }));
+    }
+
+    pub async fn cut(&mut self) {
+        let carrying = self.carrying.take().unwrap();
+        carrying.abort();
+        let _ = carrying.await;
+    }
+
+    pub async fn mend(&mut self) {
+        self.carry(tokio::net::TcpListener::bind(self.at).await.unwrap());
+    }
+}

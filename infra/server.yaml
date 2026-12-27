@@ -9,7 +9,8 @@ Parameters:
     Description: Id of com.amazonaws.global.ipv6.cloudfront.origin-facing in this region
   Repository:
     Type: String
-    Default: Suryansh-Dey/tomato-live
+    Default: Suryansh-Dey@140788315/tomato-live@1513295678
+    Description: As GitHub names it in its tokens. The ids mean a repository renamed to this can't deploy
   GitHubProviderArn:
     Type: String
     Description: The account's OIDC provider for token.actions.githubusercontent.com

@@ -248,6 +248,13 @@ mod tests {
         assert_eq!(order.address.as_deref(), Some("12 MG Road"));
     }
 
+    /// What the check for a reused key relies on.
+    #[test]
+    fn the_same_body_hashes_the_same_in_any_key_order() {
+        let text = |body: &str| serde_json::from_str::<Value>(body).unwrap().to_string();
+        assert_eq!(text(r#"{"b": 1, "a": {"d": 2, "c": 3}}"#), text(r#"{"a": {"c": 3, "d": 2}, "b": 1}"#));
+    }
+
     #[test]
     fn bad_orders_are_refused() {
         let id = Uuid::now_v7();

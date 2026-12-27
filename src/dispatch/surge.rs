@@ -92,7 +92,7 @@ pub async fn run(state: AppState) {
 async fn count(state: &AppState) -> ApiResult<HashMap<ZoneKey, Zone>> {
     let orders: Vec<(f64, f64, bool)> = sqlx::query_as(
         "SELECT pickup_lat, pickup_lng, status = 'READY' FROM orders
-         WHERE rider_id IS NULL AND status IN ('ACCEPTED', 'READY') AND placed_at > now() - interval '3 hours'",
+         WHERE rider_id IS NULL AND status IN ('ACCEPTED', 'READY') AND placed_at > now() - interval '1 hour'",
     )
     .fetch_all(&state.db)
     .await?;

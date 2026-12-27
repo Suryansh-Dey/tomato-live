@@ -19,6 +19,7 @@ use super::{
 };
 use crate::{
     auth::{Role, User},
+    dispatch::offers,
     error::{ApiError, ApiResult, ErrorBody},
     geo::Point,
     input::{self, Id, JsonBody},
@@ -88,13 +89,15 @@ pub async fn place(
 
 /// Read an order
 ///
-/// For its customer, its restaurant, its rider, and admins.
+/// For its customer, its restaurant, its rider, a rider being offered it, and admins.
 #[utoipa::path(get, path = "/api/orders/{id}", tag = "Orders", security(("token" = [])),
     params(("id" = Uuid, Path)),
     responses((status = 200, body = OrderView), (status = 403, body = ErrorBody), (status = 404, body = ErrorBody)))]
 pub async fn read(State(state): State<AppState>, user: User, Id(id): Id) -> ApiResult<Json<OrderView>> {
     let order = super::load(&state, id).await?;
-    order.require_part(user)?;
+    if !offers::is_offered(&state, user, id).await? {
+        order.require_part(user)?;
+    }
     Ok(Json(view(&state, order).await?))
 }
 

@@ -236,6 +236,9 @@ async fn an_offer_belongs_to_its_rider(_: PgPoolOptions, db: PgConnectOptions) {
     let order = app.ready(&city, 1_000.0).await;
     let (rider, offer) = app.offered(&city, &order).await;
     let other = city.riders.iter().find(|other| other.id != rider.id).unwrap();
+    let path = format!("/api/orders/{order}");
+    assert_eq!(app.call(Method::GET, &path, &rider.token, json!(null)).await.0, 200, "to decide on it");
+    assert_eq!(app.call(Method::GET, &path, &other.token, json!(null)).await.0, 403);
     assert_eq!(app.accept(other, &offer).await.0, 403);
     let path = format!("/api/riders/{}/offers/{offer}/accept", rider.id);
     assert_eq!(app.call(Method::POST, &path, &other.token, json!({})).await.0, 403);

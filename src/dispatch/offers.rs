@@ -16,7 +16,7 @@ use super::{
     route::Task,
 };
 use crate::{
-    auth::User,
+    auth::{Role, User},
     error::{ApiError, ApiResult},
     geo::Point,
     orders::{self, Actor, Order, status::Status},
@@ -234,6 +234,22 @@ pub async fn revoke(tx: &mut PgConnection, order_id: Uuid) -> ApiResult<()> {
     .execute(tx)
     .await?;
     Ok(())
+}
+
+/// Whether this rider has an open offer for the order. They may look at it before they answer.
+pub async fn is_offered(state: &AppState, user: User, order_id: Uuid) -> ApiResult<bool> {
+    if user.role != Role::Rider {
+        return Ok(false);
+    }
+    let offered = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM offers WHERE order_id = $1 AND rider_id = $2 AND status = 'PENDING'
+                        AND expires_at > clock_timestamp())",
+    )
+    .bind(order_id)
+    .bind(user.id)
+    .fetch_one(&state.db)
+    .await?;
+    Ok(offered)
 }
 
 #[derive(sqlx::FromRow)]

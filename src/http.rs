@@ -4,7 +4,7 @@ use std::{net::SocketAddr, time::Duration};
 
 use axum::{
     Router,
-    extract::{DefaultBodyLimit, Request, State},
+    extract::{DefaultBodyLimit, Path, Request, State},
     http::{HeaderName, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
@@ -103,6 +103,7 @@ pub fn router(state: AppState) -> Router {
 
     api.merge(SwaggerUi::new("/docs").url("/openapi.json", openapi))
         .route("/", get(|| async { Html(include_str!("../web/index.html")) }))
+        .route("/fonts/{name}", get(font))
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "not_found", "No such endpoint") })
@@ -126,6 +127,22 @@ pub fn router(state: AppState) -> Router {
         ]))
         .layer(middleware::from_fn(identify))
         .with_state(state)
+}
+
+/// The page's fonts, built in so that it needs nothing from anywhere else.
+async fn font(Path(name): Path<String>) -> Result<impl IntoResponse, ApiError> {
+    let font: &[u8] = match name.as_str() {
+        "fraunces-latin-400-normal.woff2" => include_bytes!("../web/fonts/fraunces-latin-400-normal.woff2"),
+        "fraunces-latin-400-italic.woff2" => include_bytes!("../web/fonts/fraunces-latin-400-italic.woff2"),
+        "inter-latin-400-normal.woff2" => include_bytes!("../web/fonts/inter-latin-400-normal.woff2"),
+        "inter-latin-600-normal.woff2" => include_bytes!("../web/fonts/inter-latin-600-normal.woff2"),
+        _ => return Err(ApiError::not_found("font")),
+    };
+    let headers = [
+        (header::CONTENT_TYPE, "font/woff2"),
+        (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+    ];
+    Ok((headers, font))
 }
 
 /// Serves until told to stop, then lets open requests finish.

@@ -1,0 +1,45 @@
+# Everything on one machine: docker compose up --build
+name: tomato-live
+
+services:
+  app:
+    build: .
+    ports: ["8080:8080"]
+    environment:
+      DATABASE_URL: postgres://tomato:tomato@postgres:5432/tomato
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-local-only-secret-change-me-in-production}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-whsec_aiopen_r2_test}
+      ENABLE_EVAL_HOOKS: ${ENABLE_EVAL_HOOKS:-true}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@tomato.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-local-admin-password}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: tomato
+      POSTGRES_DB: tomato
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: ["postgres:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tomato"]
+      interval: 2s
+      retries: 30
+
+  redis:
+    image: redis:8-alpine
+    # Positions are worthless a minute later, so nothing is written to disk.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports: ["127.0.0.1:56379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
+volumes:
+  postgres:

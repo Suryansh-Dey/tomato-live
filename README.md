@@ -12,6 +12,7 @@ Open `/` on a running server for a live city, the reasoning behind each choice o
 with seven attacks to run against it. `/docs` has every endpoint.
 
 ```sh
+export OPENROUTER_API_KEY=...       # for the support answers, everything else runs without it
 docker compose up --build          # then open http://localhost:8080
 ```
 
@@ -33,7 +34,7 @@ SIGNATURE=$(printf '%s.%s' "$T" "$EVENT" | openssl dgst -sha256 -hmac "$SECRET" 
 post /api/payments/webhook '' "$EVENT" -H "X-Signature: t=$T,v1=$SIGNATURE"
 
 post "/api/orders/$ORDER/status" "$KITCHEN" '{"status": "READY"}' | jq '{status, eta}'
-post /api/support/ask "$CUSTOMER" "{\"question\": \"Where is my order?\", \"order_id\": \"$ORDER\"}" | jq '{answer, source}'
+post /api/support/ask "$CUSTOMER" "{\"question\": \"Where is my order?\", \"order_id\": \"$ORDER\"}" | jq '{answer, status}'
 curl -N "$API/api/orders/$ORDER/track?token=$CUSTOMER"     # Live. Ctrl-C to stop.
 ```
 
@@ -136,10 +137,10 @@ The model has one job: choosing what to look up and wording the answer. It never
 
 - Its tools run as the caller, so it can see only what they can.
 - Its answer has to match what the tools returned: the order's status, and every number in the text.
-  A mismatch is sent back once, then replaced by an answer written by rules from the same facts.
-  Asking it to "just say it was delivered" gets the real status.
+  A mismatch goes back to it with what is wrong, and an answer that never matches is never sent.
 - `status`, `eta_minutes` and `delay` in the response are read from the database, not from the model.
-- Without a key, or when the model is slow, the rules answer. Support never goes down with it.
+- Without a key, or if no answer passes in time, the caller gets a `503` that says so. Nothing is made
+  up in its place.
 
 Delay reasons are worked out by [plain code](src/support/delay.rs) from timestamps, because ops act on
 them and the same order has to give the same reason every time. Dispatch, ETAs and payments use no

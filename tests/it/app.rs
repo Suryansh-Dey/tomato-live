@@ -36,6 +36,7 @@ pub fn config() -> Config {
         radius_m: 6_000.0,
         max_radius_m: 12_000.0,
         openrouter_key: None,
+        openrouter_url: String::new(),
         support_model: String::new(),
         support_timeout: Duration::from_secs(1),
         origin_secret: None,

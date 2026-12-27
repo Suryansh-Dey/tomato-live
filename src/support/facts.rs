@@ -81,7 +81,7 @@ impl Facts {
 }
 
 /// Where an order is, in words.
-pub fn meaning(order: &Order) -> &'static str {
+fn meaning(order: &Order) -> &'static str {
     match (order.status, order.rider_id) {
         (Status::Placed, _) => "Placed, waiting for the payment to be confirmed",
         (Status::Accepted, _) => "Accepted, the restaurant is preparing it",
@@ -94,7 +94,7 @@ pub fn meaning(order: &Order) -> &'static str {
 }
 
 /// `8:05 pm`, in India.
-pub fn clock(at: DateTime<Utc>) -> String {
+fn clock(at: DateTime<Utc>) -> String {
     const IST: FixedOffset = FixedOffset::east_opt(5 * 3600 + 1800).unwrap();
     at.with_timezone(&IST).format("%-I:%M %P").to_string()
 }

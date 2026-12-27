@@ -605,7 +605,8 @@ async function ask(question) {
   if (status !== 200) { say(body?.error?.message ?? "Support didn't answer. Try again.", ""); return; }
   say(body.answer, "");
   const used = [...new Set(body.tool_calls.map(call => call.name))].join(", ");
-  say(`${body.source === "llm" ? "Written by the model" : "Written by rules"}, from ${used}. In the database: ${body.status}, ${body.delay.late ? `${body.delay.minutes_late} min late, ${body.delay.reason}` : "not late"}.`, "muted");
+  const now = body.status ? ` In the database: ${body.status}, ${body.delay.late ? `${body.delay.minutes_late} min late, ${body.delay.reason}` : "not late"}.` : "";
+  say(`Checked against ${used}.${now}`, "muted");
 }
 $("ask").onsubmit = event => { event.preventDefault(); ask($("question").value); };
 [...$("asks").children].forEach(button => button.onclick = () => { $("question").value = button.textContent; ask(button.textContent); });

@@ -1,12 +1,14 @@
 //! OpenRouter's chat API, as much of it as support needs.
 
 use anyhow::{Context, bail};
+use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 #[derive(Clone)]
 pub struct Llm {
     http: reqwest::Client,
+    url: String,
     key: String,
     model: String,
 }
@@ -41,8 +43,8 @@ impl ToolCall {
 }
 
 impl Llm {
-    pub fn new(http: reqwest::Client, key: String, model: String) -> Self {
-        Self { http, key, model }
+    pub fn new(http: reqwest::Client, url: &str, key: String, model: String) -> Self {
+        Self { http, url: format!("{url}/chat/completions"), key, model }
     }
 
     /// The model's next message. It must call a tool.
@@ -59,8 +61,11 @@ impl Llm {
             "reasoning": { "enabled": false },
         });
         let response = match self.send(&request).await {
-            // Nothing came back, so sending it again can't do anything twice.
+            // Asking again can't do anything twice.
             Err(error) if error.is_connect() || error.is_request() => self.send(&request).await,
+            Ok(busy) if busy.status().is_server_error() || busy.status() == StatusCode::TOO_MANY_REQUESTS => {
+                self.send(&request).await
+            }
             sent => sent,
         }?;
         let status = response.status();
@@ -82,11 +87,6 @@ impl Llm {
     }
 
     async fn send(&self, request: &Value) -> reqwest::Result<reqwest::Response> {
-        self.http
-            .post("https://openrouter.ai/api/v1/chat/completions")
-            .bearer_auth(&self.key)
-            .json(request)
-            .send()
-            .await
+        self.http.post(&self.url).bearer_auth(&self.key).json(request).send().await
     }
 }

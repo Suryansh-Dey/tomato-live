@@ -63,7 +63,8 @@ impl AppState {
             .await
             .context("connecting to Redis")?;
         let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).build()?;
-        let llm = config.openrouter_key.clone().map(|key| Llm::new(http, key, config.support_model.clone()));
+        let llm = (config.openrouter_key.clone())
+            .map(|key| Llm::new(http, &config.openrouter_url, key, config.support_model.clone()));
         Ok(Self(Arc::new(Shared {
             locations: Locations::new(redis.clone(), &config.redis_prefix),
             hub: Hub::start(client),

@@ -1,15 +1,14 @@
 //! "Where is my order?" and "why is it late?"
 //!
-//! The facts come from the database, the reason for a delay from rules, and only the wording from
-//! a model. Without the model the same facts go into a plain sentence, so an answer always comes
-//! and is always true.
+//! A model looks the order up with tools and words the answer, which is checked against what the
+//! tools returned before it is sent. If no answer passes, the caller is told so.
 
 pub mod agent;
 pub mod delay;
 pub mod facts;
 pub mod llm;
 
-use axum::{Json, extract::State};
+use axum::{Json, extract::State, http::StatusCode};
 use serde::Serialize;
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -23,7 +22,7 @@ use crate::{
     state::AppState,
 };
 use delay::Delay;
-use facts::{Facts, clock, meaning};
+use facts::Facts;
 
 #[derive(ToSchema)]
 #[allow(dead_code)] // Documents the body.
@@ -45,9 +44,6 @@ pub struct SupportAnswer {
     pub status: Option<Status>,
     pub eta_minutes: Option<i64>,
     pub delay: Option<Delay>,
-    /// `llm`, or `rules` if no model was available or its answer didn't match the facts.
-    #[schema(example = "llm")]
-    pub source: &'static str,
     /// What was looked up to answer.
     pub tool_calls: Vec<ToolUse>,
 }
@@ -72,7 +68,8 @@ pub struct ToolUse {
         (status = 403, description = "Not your order", body = ErrorBody),
         (status = 404, description = "No such order", body = ErrorBody),
         (status = 422, body = ErrorBody),
-        (status = 429, body = ErrorBody)))]
+        (status = 429, body = ErrorBody),
+        (status = 503, description = "No answer that matches the facts", body = ErrorBody)))]
 pub async fn ask(
     State(state): State<AppState>,
     user: User,
@@ -91,105 +88,32 @@ pub async fn ask(
         crate::orders::load(&state, id).await?.require_part(user)?;
     }
 
+    let llm = state.llm.as_ref().ok_or_else(|| unavailable("no model is set up"))?;
     let mut tool_calls = vec![];
-    if let Some(llm) = &state.llm {
-        let asked = agent::run(&state, llm, user, question, named, &mut tool_calls);
-        let answer = match tokio::time::timeout(state.config.support_timeout, asked).await {
-            Ok(answer) => answer,
-            Err(_) => Err(anyhow::anyhow!("the model took too long")),
-        };
-        match answer {
-            Ok(answer) => {
-                let facts = match answer.order_id {
-                    Some(id) => Some(Facts::load(&state, user, id).await?),
-                    None => None,
-                };
-                return Ok(Json(respond(answer.text, facts.as_ref(), "llm", tool_calls)));
-            }
-            Err(error) => {
-                tracing::warn!(error = format!("{error:#}"), "answering a support question by rules")
-            }
-        }
-    }
-
-    let id = match named {
-        Some(id) => Some(id),
-        None => facts::mine(&state, user).await?.first().map(|order| order.order_id),
+    let asked = agent::run(&state, llm, user, question, named, &mut tool_calls);
+    let answer = tokio::time::timeout(state.config.support_timeout, asked)
+        .await
+        .map_err(|_| unavailable("the model took too long"))?
+        .map_err(|error| unavailable(&format!("{error:#}")))?;
+    let facts = match answer.order_id {
+        Some(id) => Some(Facts::load(&state, user, id).await?),
+        None => None,
     };
-    let Some(id) = id else {
-        let answer = "I couldn't find any orders on your account.".to_owned();
-        return Ok(Json(respond(answer, None, "rules", tool_calls)));
-    };
-    let facts = Facts::load(&state, user, id).await?;
-    let arguments = serde_json::json!({ "order_id": id });
-    tool_calls = vec![
-        ToolUse { name: "get_order_status".to_owned(), arguments: arguments.clone(), result: facts.status() },
-        ToolUse { name: "explain_delay".to_owned(), arguments, result: facts.why() },
-    ];
-    Ok(Json(respond(by_rules(&facts), Some(&facts), "rules", tool_calls)))
-}
-
-fn respond(
-    answer: String,
-    facts: Option<&Facts>,
-    source: &'static str,
-    tool_calls: Vec<ToolUse>,
-) -> SupportAnswer {
-    SupportAnswer {
-        answer,
-        order_id: facts.map(|facts| facts.live.order.id),
-        status: facts.map(|facts| facts.live.order.status),
-        eta_minutes: facts.and_then(Facts::eta_minutes),
-        delay: facts.map(|facts| facts.delay.clone()),
-        source,
+    Ok(Json(SupportAnswer {
+        answer: answer.text,
+        order_id: facts.as_ref().map(|facts| facts.live.order.id),
+        status: facts.as_ref().map(|facts| facts.live.order.status),
+        eta_minutes: facts.as_ref().and_then(Facts::eta_minutes),
+        delay: facts.map(|facts| facts.delay),
         tool_calls,
-    }
+    }))
 }
 
-/// The facts in plain sentences.
-fn by_rules(facts: &Facts) -> String {
-    let (order, delay) = (&facts.live.order, &facts.delay);
-    match (order.status, order.delivered_at) {
-        (Status::Delivered, Some(at)) if delay.late => {
-            return format!(
-                "Your order was delivered at {}, {} minutes late. {}.",
-                clock(at),
-                delay.minutes_late,
-                past(delay.reason)
-            );
-        }
-        (Status::Delivered, Some(at)) => return format!("Your order was delivered at {}.", clock(at)),
-        (Status::Cancelled, _) => {
-            let refund =
-                if order.payment_status == "REFUND_DUE" { " Your payment will be refunded." } else { "" };
-            return format!("Your order was cancelled, so it isn't coming.{refund}");
-        }
-        _ => {}
-    }
-    let mut answer = format!("{}.", meaning(order));
-    if let Some(eta) = facts.live.eta() {
-        answer += &format!(" It should reach you in about {} minutes, by {}.", eta.minutes, clock(eta.at));
-    }
-    if delay.late {
-        answer +=
-            &format!(" That is {} minutes later than promised. {}.", delay.minutes_late, delay.explanation);
-    } else if !matches!(delay.reason, delay::Reason::OnTime | delay::Reason::AwaitingPayment) {
-        answer += &format!(" It isn't late yet. {}.", delay.explanation);
-    } else if order.promised_at.is_some() {
-        answer += " It's on time.";
-    }
-    answer
-}
-
-/// What held a delivered order up.
-fn past(reason: delay::Reason) -> &'static str {
-    use delay::Reason;
-    match reason {
-        Reason::KitchenDelay => "The restaurant took longer than usual to prepare it",
-        Reason::NoRiderAvailable => "Every rider nearby was busy when the food was ready",
-        Reason::RidersNotResponding => "The first riders asked didn't take it",
-        Reason::RiderSlowToPickup => "The rider took longer than usual to reach the restaurant",
-        Reason::BatchedRoute => "The rider was dropping off another order on the same route",
-        _ => "The ride took longer than usual",
-    }
+/// No answer is better than one nobody checked.
+fn unavailable(why: &str) -> ApiError {
+    tracing::warn!(why, "couldn't answer a support question");
+    let message = "Support can't answer right now. Try again in a moment, or read the order itself";
+    let mut error = ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "support_unavailable", message);
+    error.retry_after = Some(5);
+    error
 }

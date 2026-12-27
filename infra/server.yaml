@@ -186,6 +186,8 @@ Resources:
                     redis-server --bind 127.0.0.1 --save "" --appendonly no --maxmemory 200mb
                   for _ in $(seq 60); do docker exec tomato-postgres pg_isready -qh localhost -U tomato && break; sleep 1; done
 
+                  # On its own line, so a missing key stops the deploy: support needs it.
+                  openrouter_api_key=$(read_parameter openrouter_api_key)
                   umask 077
                   cat > /run/tomato-app.env <<ENV
                   DATABASE_URL=postgres://tomato:$POSTGRES_PASSWORD@localhost:5432/tomato
@@ -193,7 +195,7 @@ Resources:
                   JWT_SECRET=$JWT_SECRET
                   WEBHOOK_SECRET=$(read_parameter webhook_secret)
                   ORIGIN_SECRET=$(read_parameter origin_secret)
-                  OPENROUTER_API_KEY=$(read_parameter openrouter_api_key || true)
+                  OPENROUTER_API_KEY=$openrouter_api_key
                   ADMIN_EMAIL=admin@tomato.live
                   ADMIN_PASSWORD=$(read_parameter admin_password)
                   ENABLE_EVAL_HOOKS=true

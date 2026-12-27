@@ -28,9 +28,11 @@ pub struct Config {
     pub radius_m: f64,
     pub max_radius_m: f64,
 
+    /// Without it, support answers `503`.
     pub openrouter_key: Option<String>,
+    pub openrouter_url: String,
     pub support_model: String,
-    /// The longest a support answer may take before the rule-based one is sent.
+    /// The longest a support answer may take.
     pub support_timeout: Duration,
 
     /// A header only our CDN sends. When set, requests without it are refused.
@@ -59,8 +61,9 @@ impl Config {
             radius_m: or("DISPATCH_RADIUS_M", 6_000.0)?,
             max_radius_m: or("DISPATCH_MAX_RADIUS_M", 12_000.0)?,
             openrouter_key: optional("OPENROUTER_API_KEY"),
+            openrouter_url: or("OPENROUTER_URL", "https://openrouter.ai/api/v1".to_owned())?,
             support_model: or("SUPPORT_MODEL", "deepseek/deepseek-v4.1-flash-1214".to_owned())?,
-            support_timeout: seconds("SUPPORT_TIMEOUT_SECS", 12)?,
+            support_timeout: seconds("SUPPORT_TIMEOUT_SECS", 20)?,
             origin_secret: optional("ORIGIN_SECRET"),
         })
     }

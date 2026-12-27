@@ -1,6 +1,6 @@
 //! The model's part of an answer. It chooses what to look up and how to say it. It doesn't
 //! decide what is true: whatever it writes is checked against what the tools returned, and an
-//! answer that doesn't match is sent back once, then thrown away.
+//! answer that doesn't match is sent back with what is wrong. One that never matches is never sent.
 
 use std::collections::{HashMap, HashSet};
 
@@ -104,7 +104,6 @@ pub async fn run(
         json!({ "role": "user", "content": format!("{about}\n\nQuestion:\n{question}") }),
     ];
     let mut seen = Seen::default();
-    let mut refused = false;
 
     for _ in 0..ROUNDS {
         let reply = llm.next(&messages, &tools).await?;
@@ -133,16 +132,14 @@ pub async fn run(
                 Ok(claim) => {
                     return Ok(Answer { text: claim.answer.trim().to_owned(), order_id: claim.order_id });
                 }
-                Err(problem) if refused => bail!("the answer was wrong twice: {problem}"),
                 Err(problem) => {
                     tracing::info!(problem, "sent a support answer back");
-                    refused = true;
                     messages.push(tool_message(call, &json!({ "error": problem })));
                 }
             }
         }
     }
-    bail!("the model didn't answer in {ROUNDS} rounds")
+    bail!("no answer that matches the facts in {ROUNDS} rounds")
 }
 
 fn tool_message(call: &ToolCall, result: &Value) -> Value {

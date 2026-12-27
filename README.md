@@ -76,6 +76,8 @@ Redis loses no order.
 | [`support`](src/support) | Answers from tool calls, checked before they are sent, and delay reasons |
 | [`ops`](src/ops.rs) | What is late and why, surge, and the audit |
 
+[ARCHITECTURE.md](ARCHITECTURE.md) has every part in detail.
+
 ## The hard questions
 
 ### What stops two riders getting one order?
@@ -109,8 +111,9 @@ in the transaction that makes the order `READY`.
 
 ### What if Redis goes down?
 
-Orders, payments and status changes carry on, because none of them needs it. Pings get a `503`, and
-dispatch waits, as nobody knows where the riders are. The queue is in Postgres, so when Redis is back
+Placing, paying for and cooking an order carry on, because none of them needs it. Pings get a `503`, and
+dispatch waits, as nobody knows where the riders are. An accept or a pickup is saved, but answered with a
+`503`, because the answer includes the rider's position. The queue is in Postgres, so when Redis is back
 the waiting orders go out, longest wait first. [A test](tests/it/dispatch.rs) cuts it off halfway
 through an order.
 

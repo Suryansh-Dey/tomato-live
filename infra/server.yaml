@@ -1,0 +1,271 @@
+# The server: one arm64 machine that only CloudFront can reach, and that costs next to nothing.
+# It has no public IPv4 address, as AWS charges for those. CloudFront reaches it over IPv6.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Tomato Live - server, image registry and deploy role (ap-south-1)
+
+Parameters:
+  CloudFrontPrefixList:
+    Type: String
+    Description: Id of com.amazonaws.global.ipv6.cloudfront.origin-facing in this region
+  Repository:
+    Type: String
+    Default: Suryansh-Dey/tomato-live
+  GitHubProviderArn:
+    Type: String
+    Description: The account's OIDC provider for token.actions.githubusercontent.com
+  Ami:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.42.0.0/16
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: tomato-live }]
+  VpcIpv6:
+    Type: AWS::EC2::VPCCidrBlock
+    Properties: { VpcId: !Ref Vpc, AmazonProvidedIpv6CidrBlock: true }
+  Internet:
+    Type: AWS::EC2::InternetGateway
+  Attachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref Internet }
+  Subnet:
+    Type: AWS::EC2::Subnet
+    DependsOn: VpcIpv6
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.42.1.0/24
+      Ipv6CidrBlock: !Select [0, !Cidr [!Select [0, !GetAtt Vpc.Ipv6CidrBlocks], 1, 64]]
+      Tags: [{ Key: Name, Value: tomato-live }]
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Properties: { VpcId: !Ref Vpc }
+  Ipv6Route:
+    Type: AWS::EC2::Route
+    DependsOn: Attachment
+    Properties: { RouteTableId: !Ref Routes, DestinationIpv6CidrBlock: "::/0", GatewayId: !Ref Internet }
+  SubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref Subnet, RouteTableId: !Ref Routes }
+
+  Firewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Only CloudFront, only the API
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 8080, ToPort: 8080, SourcePrefixListId: !Ref CloudFrontPrefixList }
+      SecurityGroupEgress:
+        - { IpProtocol: "-1", CidrIpv6: "::/0" }
+
+  Images:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: tomato-live
+      EmptyOnDelete: true
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules": [{"rulePriority": 1, "description": "Keep the last three",
+          "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 3},
+          "action": {"type": "expire"}}]}
+
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }]
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore]
+      Policies:
+        - PolicyName: run
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: ecr:GetAuthorizationToken, Resource: "*" }
+              - Effect: Allow
+                Action: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer]
+                Resource: !GetAtt Images.Arn
+        # The managed policy above lets a server read every parameter in the account. This one
+        # may read only its own.
+        - PolicyName: only-its-own-parameters
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Deny
+                Action: [ssm:GetParameter, ssm:GetParameters]
+                NotResource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/tomato/*
+  ServerProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref ServerRole] }
+
+  Network:
+    Type: AWS::EC2::NetworkInterface
+    Properties:
+      SubnetId: !Ref Subnet
+      GroupSet: [!Ref Firewall]
+      Ipv6AddressCount: 1
+      # Gives it a public name that resolves to its IPv6 address, for CloudFront.
+      PublicIpDnsHostnameTypeSpecification: public-ipv6-dns-name
+  Server:
+    Type: AWS::EC2::Instance
+    DependsOn: [Ipv6Route, SubnetRoutes]
+    Properties:
+      InstanceType: t4g.small
+      ImageId: !Ref Ami
+      IamInstanceProfile: !Ref ServerProfile
+      NetworkInterfaces: [{ DeviceIndex: "0", NetworkInterfaceId: !Ref Network }]
+      # Never more than the free hours: "unlimited" would bill for long bursts.
+      CreditSpecification: { CPUCredits: standard }
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1 }
+      BlockDeviceMappings:
+        - { DeviceName: /dev/xvda, Ebs: { VolumeSize: 16, VolumeType: gp3, Encrypted: true } }
+      Tags: [{ Key: Name, Value: tomato-live }]
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -euxo pipefail
+          # Without an IPv4 address, AWS's own services are reached on their dual-stack names.
+          cat > /etc/amazon/ssm/amazon-ssm-agent.json <<'JSON'
+          {"Agent": {"UseDualStackEndpoint": true}}
+          JSON
+          systemctl restart amazon-ssm-agent
+          fallocate -l 1G /swap && chmod 600 /swap && mkswap /swap && swapon /swap
+          echo '/swap none swap sw 0 0' >> /etc/fstab
+          dnf install -y docker
+          # Secrets that never leave this machine.
+          umask 077
+          cat > /etc/tomato.env <<ENV
+          POSTGRES_PASSWORD=$(openssl rand -hex 24)
+          JWT_SECRET=$(openssl rand -hex 32)
+          ENV
+          mkdir -p /etc/docker
+          echo '{"log-driver": "json-file", "log-opts": {"max-size": "20m", "max-file": "3"}}' > /etc/docker/daemon.json
+          systemctl enable --now docker
+
+  # What a deploy does, and all that the deploy role can run on the server.
+  Deploy:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: tomato-live-deploy
+      DocumentType: Command
+      UpdateMethod: NewVersion
+      Content:
+        schemaVersion: "2.2"
+        description: Run a version of Tomato Live
+        parameters:
+          Tag: { type: String, allowedPattern: "^[0-9a-f]{40}$" }
+        mainSteps:
+          - action: aws:runShellScript
+            name: deploy
+            inputs:
+              timeoutSeconds: "600"
+              runCommand:
+                - !Sub |
+                  set -euo pipefail
+                  export AWS_USE_DUALSTACK_ENDPOINT=true AWS_DEFAULT_REGION=${AWS::Region}
+                  registry=${AWS::AccountId}.dkr-ecr.${AWS::Region}.on.aws
+                  image=$registry/tomato-live:{{ Tag }}
+                  . /etc/tomato.env
+                  read_parameter() {
+                    aws ssm get-parameter --with-decryption --name "/tomato/$1" --query Parameter.Value --output text
+                  }
+                  aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+                  docker pull -q "$image"
+
+                  # Postgres and Redis listen to this machine only.
+                  docker inspect tomato-postgres > /dev/null 2>&1 || docker run -d --name tomato-postgres \
+                    --restart unless-stopped --network host --shm-size 256m \
+                    -e POSTGRES_USER=tomato -e POSTGRES_DB=tomato -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" \
+                    -v tomato-postgres:/var/lib/postgresql postgres:18-alpine \
+                    -c listen_addresses=localhost -c shared_buffers=384MB -c max_connections=80
+                  docker inspect tomato-redis > /dev/null 2>&1 || docker run -d --name tomato-redis \
+                    --restart unless-stopped --network host redis:8-alpine \
+                    redis-server --bind 127.0.0.1 --save "" --appendonly no --maxmemory 200mb
+                  for _ in $(seq 60); do docker exec tomato-postgres pg_isready -qh localhost -U tomato && break; sleep 1; done
+
+                  umask 077
+                  cat > /run/tomato-app.env <<ENV
+                  DATABASE_URL=postgres://tomato:$POSTGRES_PASSWORD@localhost:5432/tomato
+                  REDIS_URL=redis://localhost:6379
+                  JWT_SECRET=$JWT_SECRET
+                  WEBHOOK_SECRET=$(read_parameter webhook_secret)
+                  ORIGIN_SECRET=$(read_parameter origin_secret)
+                  OPENROUTER_API_KEY=$(read_parameter openrouter_api_key || true)
+                  ADMIN_EMAIL=admin@tomato.live
+                  ADMIN_PASSWORD=$(read_parameter admin_password)
+                  ENABLE_EVAL_HOOKS=true
+                  ENV
+                  run() {
+                    docker run -d --name tomato-app --restart unless-stopped --network host \
+                      --read-only --cap-drop ALL --env-file /run/tomato-app.env "$1"
+                  }
+                  healthy() {
+                    for _ in $(seq 40); do
+                      code=$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/healthz || true)
+                      [ "$code" = 200 ] && return 0
+                      sleep 0.5
+                    done
+                    return 1
+                  }
+                  before=$(docker inspect tomato-app 2> /dev/null \
+                    | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["Config"]["Image"])' 2> /dev/null || true)
+                  docker stop -t 15 tomato-app > /dev/null 2>&1 || true
+                  docker rm tomato-app > /dev/null 2>&1 || true
+                  run "$image"
+                  if ! healthy; then
+                    docker logs --tail 50 tomato-app
+                    docker rm -f tomato-app
+                    [ -n "$before" ] && run "$before"
+                    echo "The new version didn't start, so the one before is back."
+                    exit 1
+                  fi
+                  rm /run/tomato-app.env
+                  docker image prune -af > /dev/null
+                  echo "Running {{ Tag }}"
+
+  # GitHub Actions, on the main branch only, may push an image and run the document above.
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: tomato-live-deploy
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Federated: !Ref GitHubProviderArn }
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${Repository}:ref:refs/heads/main
+      Policies:
+        - PolicyName: deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: ecr:GetAuthorizationToken, Resource: "*" }
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:CompleteLayerUpload
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:InitiateLayerUpload
+                  - ecr:PutImage
+                  - ecr:UploadLayerPart
+                Resource: !GetAtt Images.Arn
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:document/${Deploy}
+                  - !Sub arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Server}
+              - { Effect: Allow, Action: ssm:GetCommandInvocation, Resource: "*" }
+
+Outputs:
+  ServerId: { Value: !Ref Server }
+  NetworkInterfaceId: { Value: !Ref Network }
+  Registry: { Value: !GetAtt Images.RepositoryUri }
+  DeployRoleArn: { Value: !GetAtt DeployRole.Arn }

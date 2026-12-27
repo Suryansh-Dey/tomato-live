@@ -1,0 +1,57 @@
+# The public address: CloudFront in front of the server, over IPv6. For its flat-rate Free plan it
+# needs a web ACL, so there is one. CloudFront's own resources live in us-east-1.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Tomato Live - public address (us-east-1)
+
+Parameters:
+  OriginDomain:
+    Type: String
+    Description: The server's public IPv6 DNS name
+  OriginSecret:
+    Type: String
+    NoEcho: true
+    Description: Proves to the server that a request came through this distribution
+
+Resources:
+  WebAcl:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Name: tomato-live
+      Scope: CLOUDFRONT
+      DefaultAction: { Allow: {} }
+      VisibilityConfig: { SampledRequestsEnabled: true, CloudWatchMetricsEnabled: false, MetricName: tomato-live }
+      Rules: []
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: Tomato Live
+        Enabled: true
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        WebACLId: !GetAtt WebAcl.Arn
+        Origins:
+          - Id: server
+            DomainName: !Ref OriginDomain
+            CustomOriginConfig:
+              HTTPPort: 8080
+              OriginProtocolPolicy: http-only
+              IpAddressType: ipv6
+              # Live streams send something at least every ten seconds.
+              OriginReadTimeout: 60
+              OriginKeepaliveTimeout: 60
+            OriginCustomHeaders:
+              - { HeaderName: X-Origin-Secret, HeaderValue: !Ref OriginSecret }
+        DefaultCacheBehavior:
+          TargetOriginId: server
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          Compress: false
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # CachingDisabled
+          OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3 # AllViewer
+
+Outputs:
+  Url: { Value: !Sub "https://${Distribution.DomainName}" }
+  DistributionArn: { Value: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}" }
+  WebAclArn: { Value: !GetAtt WebAcl.Arn }

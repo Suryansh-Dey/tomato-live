@@ -4,12 +4,16 @@ Order dispatch and live tracking for food delivery, in Rust. A paid order goes t
 nearest rider with room is asked the moment the food is ready, and the customer watches them come.
 
 **An order can't have two riders, because the database has nowhere to store the second one.**
-[Try to break that yourself](#try-it).
+[Try to break that yourself](https://d1gemkgmq9gehc.cloudfront.net).
+
+**Live:** [control room](https://d1gemkgmq9gehc.cloudfront.net) ·
+[API docs](https://d1gemkgmq9gehc.cloudfront.net/docs/) ·
+[audit](https://d1gemkgmq9gehc.cloudfront.net/api/ops/audit). The test hooks are on.
 
 ## Try it
 
-Open `/` on a running server for a live city, the reasoning behind each choice of rider, and a lab
-with seven attacks to run against it. `/docs` has every endpoint.
+The [live control room](https://d1gemkgmq9gehc.cloudfront.net) has a city to watch, the reasoning
+behind each choice of rider, and a lab with seven attacks to run against it. To run it yourself:
 
 ```sh
 export OPENROUTER_API_KEY=...       # for the support answers, everything else runs without it
@@ -168,15 +172,18 @@ The simulator is a dinner rush with riders who move, dawdle, say no, and tap acc
 cargo run --release --bin simulate -- http://localhost:8080 --riders 100 --orders 300 --secs 45
 ```
 
-On a laptop, with 100 riders and 300 orders in 45 seconds:
+With 100 riders and 300 orders in 40 to 45 seconds, median and 95th percentile:
 
-| | |
-| --- | --- |
-| Double assignments, riders over capacity | 0, 0 |
-| Extra taps on accept, refused | 600 of 600 |
-| Food ready to first offer | 9 ms median, 38 ms p95 |
-| Rider's ping to the customer's screen | 1 ms median, 2 ms p95 |
-| Any request | 1 ms median, 4 ms p95 |
+| | Laptop | Live server, over the internet |
+| --- | --- | --- |
+| Double assignments, riders over capacity | 0, 0 | 0, 0 |
+| Delivered | 300 of 300 | 300 of 300 |
+| Extra taps on accept, refused | 600 of 600 | 600 of 600 |
+| Food ready to first offer, on the server | 9 ms, 38 ms | 10 ms, 16 ms |
+| Rider's ping to the customer's screen | 1 ms, 2 ms | 58 ms, 76 ms |
+| Any request | 1 ms, 4 ms | 53 ms, 77 ms |
+
+The live server is a `t4g.small`: 2 shared vCPUs and 2 GB, with Postgres and Redis on it too.
 
 CI runs all of it on every push, and then a rush against the compose file.
 

@@ -242,3 +242,17 @@ async fn an_offer_belongs_to_its_rider(_: PgPoolOptions, db: PgConnectOptions) {
     assert_eq!(app.call(Method::POST, &path, "", json!({})).await.0, 401);
     assert_eq!(app.accept(rider, "0199f0c2-7a5e-7c11-9a51-3f1f0c0a7b52").await.0, 404);
 }
+
+/// Quiet riders are swept off the map every two seconds. Between two sweeps, the search itself
+/// must leave them out. No workers run here, so there is no sweep.
+#[sqlx::test]
+async fn a_search_leaves_out_quiet_riders_before_any_sweep(_: PgPoolOptions, db: PgConnectOptions) {
+    let pool = PgPoolOptions::new().connect_with(db).await.unwrap();
+    let state = tomato_live::state::AppState::with_db(config(), pool).await.unwrap();
+    let (at, rider) = (tomato_live::geo::DEFAULT_CENTER, uuid::Uuid::now_v7());
+    state.locations.ping(rider, at).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let found = async |quiet_after| state.locations.nearby(at, 1_000.0, quiet_after).await.unwrap().len();
+    assert_eq!(found(Duration::from_secs(60)).await, 1);
+    assert_eq!(found(Duration::from_millis(100)).await, 0);
+}

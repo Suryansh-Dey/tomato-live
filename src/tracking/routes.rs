@@ -24,7 +24,8 @@ use crate::{
     state::AppState,
 };
 
-/// Without news, the ETA is still sent this often: time passes even when nobody moves.
+/// The order is read again this often, whatever else happens: time passes even when nobody moves,
+/// and an announcement can get lost.
 const TICK: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -118,7 +119,9 @@ pub async fn track(
     let live = reload(&state, id).await?;
     let rider = join_rider(&state, &live).await?;
 
-    let watch = Watch { state, id, live, changes, rider };
+    let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + TICK, TICK);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let watch = Watch { state, id, live, changes, rider, ticks };
     let headers = [
         // Proxies must neither store the stream nor hold it back to compress it.
         (header::CACHE_CONTROL, HeaderValue::from_static("no-cache, no-transform")),
@@ -142,6 +145,7 @@ struct Watch {
     live: Live,
     changes: Subscription,
     rider: Option<Subscription>,
+    ticks: tokio::time::Interval,
 }
 
 enum News {
@@ -165,8 +169,6 @@ impl Watch {
                         self.move_to(moved);
                         EventKind::Location
                     }
-                    // A tick reads the order too, so even with every message lost, the stream is
-                    // never more than a few seconds behind.
                     News::Changed | News::Tick => match self.refresh().await {
                         Ok(kind) => kind,
                         Err(error) => {
@@ -191,7 +193,7 @@ impl Watch {
             _ = self.changes.next() => News::Changed,
             message = from_rider => read(message),
             () = self.state.stopping() => News::Stopping,
-            () = tokio::time::sleep(TICK) => News::Tick,
+            _ = self.ticks.tick() => News::Tick,
         }
     }
 

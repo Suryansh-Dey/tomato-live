@@ -92,3 +92,30 @@ async fn a_stream_is_for_those_in_the_order(_: PgPoolOptions, db: PgConnectOptio
     let by_query = format!("{path}?token={}", city.customers[0].token);
     assert_eq!(timeout(Duration::from_secs(2), open(&by_query, "")).await, Ok(200));
 }
+
+/// A status change whose announcement never arrives, while the rider keeps moving.
+#[sqlx::test]
+async fn a_lost_announcement_is_made_up_for(_: PgPoolOptions, db: PgConnectOptions) {
+    let app = App::start(db).await;
+    let city = app.city(1, 1, 1).await;
+    let order = app.ready(&city, 2_000.0).await;
+    let (rider, offer) = app.offered(&city, &order).await;
+    app.accept(rider, &offer).await;
+    let mut events = app.track(&order, &city.customers[0]).await;
+    // Written behind the service's back, so nothing is announced.
+    sqlx::query("UPDATE orders SET status = 'PICKED_UP', picked_up_at = now()")
+        .execute(&app.servers[0].1.db)
+        .await
+        .unwrap();
+    let keep_moving = async {
+        for i in 0..40 {
+            app.ping(rider, f64::from(i) * 20.0).await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        panic!("eight seconds later, the stream still doesn't know");
+    };
+    tokio::select! {
+        _ = next(&mut events, |event| event["status"] == "PICKED_UP") => {}
+        () = keep_moving => {}
+    }
+}
